@@ -15,6 +15,7 @@ export interface BackgroundConfig {
 export type ImageFit = "cover" | "contain" | "fill";
 
 export type LogoCorner = "bottomRight" | "bottomLeft" | "topRight" | "topLeft";
+export type VideoExportFormat = "webm" | "mp4";
 
 export interface RenderOptions {
   background: BackgroundConfig;
@@ -332,7 +333,7 @@ export function renderMockup(
       frameH,
       screenR + 24 * scaleF
     );
-    ctx.fillStyle = "rgba(0,0,0,0.01)";
+    ctx.fillStyle = "rgba(0,0,0,1)";
     ctx.fill(shadowPath);
     ctx.restore();
   }
@@ -416,7 +417,8 @@ export async function exportVideoMockup(
   options: RenderOptions,
   videoEl: HTMLVideoElement,
   exportScale: number = 2,
-  onProgress?: (progress: number) => void
+  onProgress?: (progress: number) => void,
+  format: VideoExportFormat = "webm"
 ): Promise<Blob> {
   return new Promise(async (resolve, reject) => {
     if (typeof window === "undefined") {
@@ -438,18 +440,28 @@ export async function exportVideoMockup(
 
     let mimeType = "video/webm";
     try {
-      const candidates = [
-        "video/webm;codecs=vp9",
-        "video/webm;codecs=vp8",
-        "video/webm",
-      ];
+      const candidates =
+        format === "mp4"
+          ? ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4"]
+          : ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
       const MR: typeof MediaRecorder = (window as any).MediaRecorder;
       mimeType =
         candidates.find((t) => typeof MR.isTypeSupported === "function" && MR.isTypeSupported(t)) ??
-        "video/webm";
+        "";
+
+      if (!mimeType) {
+        reject(
+          new Error(
+            format === "mp4"
+              ? "MP4 export is not supported by this browser. Try WebM, or use Safari for better MP4 support."
+              : "WebM export is not supported by this browser."
+          )
+        );
+        return;
+      }
     } catch {
       // Fallback to default mime type; recorder will throw if unsupported.
-      mimeType = "video/webm";
+      mimeType = format === "mp4" ? "video/mp4" : "video/webm";
     }
 
     let stream: MediaStream;
@@ -477,11 +489,19 @@ export async function exportVideoMockup(
     recorder.ondataavailable = (e: BlobEvent) => {
       if (e.data.size > 0) chunks.push(e.data);
     };
-    recorder.onstop = () =>
-      resolve(new Blob(chunks, { type: mimeType.split(";")[0] }));
-    recorder.onerror = (e: MediaRecorderErrorEvent) =>
-      reject(e.error ?? new Error("Unknown MediaRecorder error"));
+    let wasLooping = false;
 
+    recorder.onstop = () => {
+      videoEl.loop = wasLooping;
+      resolve(new Blob(chunks, { type: mimeType.split(";")[0] }));
+    };
+    recorder.onerror = (e: Event) => {
+      const err = (e as unknown as { error?: Error }).error;
+      reject(err ?? new Error("Unknown MediaRecorder error"));
+    };
+
+    wasLooping = videoEl.loop;
+    videoEl.loop = false;
     videoEl.muted = true;
     videoEl.currentTime = 0;
     await new Promise<void>((res) => {
@@ -508,6 +528,7 @@ export async function exportVideoMockup(
 
     videoEl.addEventListener("ended", () => {
       cancelAnimationFrame(animId);
+      videoEl.loop = wasLooping;
       if (recorder.state !== "inactive") recorder.stop();
     }, { once: true });
   });

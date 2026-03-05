@@ -8,6 +8,7 @@ import {
   ImageFit,
   LogoCorner,
   RenderOptions,
+  VideoExportFormat,
   exportMockup,
   exportVideoMockup,
   preprocessFrame,
@@ -337,6 +338,7 @@ export default function MockupEditor() {
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [videoExportFormat, setVideoExportFormat] = useState<VideoExportFormat>("webm");
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
@@ -469,9 +471,16 @@ export default function MockupEditor() {
     setIsExporting(true);
     setExportProgress(0);
     try {
-      const blob = await exportVideoMockup(renderOptions, video, state.exportScale, (p) => setExportProgress(Math.round(p * 100)));
+      const blob = await exportVideoMockup(
+        renderOptions,
+        video,
+        state.exportScale,
+        (p) => setExportProgress(Math.round(p * 100)),
+        videoExportFormat
+      );
       const url = URL.createObjectURL(blob);
-      const a = document.createElement("a"); a.href = url; a.download = "iphone-17-mockup.webm"; a.click();
+      const ext = videoExportFormat === "mp4" ? "mp4" : "webm";
+      const a = document.createElement("a"); a.href = url; a.download = `iphone-17-mockup.${ext}`; a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error(err);
@@ -508,16 +517,27 @@ export default function MockupEditor() {
         <div className="flex flex-col items-end gap-1">
           <div className="flex items-center gap-2">
             {mediaType === "video" && (
-              <button
-                onClick={handleExportVideo}
-                disabled={isExporting}
-                className="flex items-center gap-2 bg-blue-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-blue-500 transition-colors disabled:opacity-60"
-              >
+              <>
+                <select
+                  value={videoExportFormat}
+                  onChange={(e) => setVideoExportFormat(e.target.value as VideoExportFormat)}
+                  disabled={isExporting}
+                  className="bg-white/10 text-white text-sm px-2 py-2 rounded-lg border border-white/20 disabled:opacity-60"
+                >
+                  <option value="webm">WebM</option>
+                  <option value="mp4">MP4 (browser support varies)</option>
+                </select>
+                <button
+                  onClick={handleExportVideo}
+                  disabled={isExporting}
+                  className="flex items-center gap-2 bg-blue-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-blue-500 transition-colors disabled:opacity-60"
+                >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.277A1 1 0 0121 8.5v7a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
                 </svg>
-                {isExporting && exportProgress > 0 ? `${exportProgress}%` : "Export WebM"}
-              </button>
+                {isExporting && exportProgress > 0 ? `${exportProgress}%` : `Export ${videoExportFormat.toUpperCase()}`}
+                </button>
+              </>
             )}
             <button
               onClick={handleExportPng}
