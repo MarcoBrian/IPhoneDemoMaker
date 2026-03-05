@@ -15,6 +15,7 @@ export interface BackgroundConfig {
 export type ImageFit = "cover" | "contain" | "fill";
 
 export type LogoCorner = "bottomRight" | "bottomLeft" | "topRight" | "topLeft";
+export type VideoExportFormat = "webm" | "mp4";
 
 export interface RenderOptions {
   background: BackgroundConfig;
@@ -132,6 +133,9 @@ function drawFittedImage(
   const srcH = img instanceof HTMLVideoElement ? img.videoHeight : img.naturalHeight;
   if (!srcW || !srcH) return;
 
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+
   const sa = srcW / srcH;
   const da = w / h;
 
@@ -220,30 +224,77 @@ function drawLogo(
   corner: LogoCorner,
   opacity: number,
   scale: number,
-  padding: number
+  padding: number,
+  deviceX: number,
+  deviceY: number,
+  deviceW: number,
+  deviceH: number
 ) {
-  const s = size * scale;
-  const pad = Math.max(padding * scale * 0.35, 12 * scale);
-  const aspect = logo.naturalWidth / logo.naturalHeight;
-  const logoH = s;
-  const logoW = Math.min(s * aspect, s * 3); // cap width at 3× height
+  const desiredH = size * scale;
+  const legacyPad = Math.max(padding * scale * 0.35, 12 * scale);
+  const edgePad = Math.max(10 * scale, 4 * scale);
+  const deviceGap = Math.max(8 * scale, 4 * scale);
+  const minVisibleH = 8 * scale;
+  const rawAspect = logo.naturalHeight > 0 ? logo.naturalWidth / logo.naturalHeight : 1;
+  const aspect = Math.max(0.2, Math.min(rawAspect, 3)); // cap width at 3x height
+
+  const fitHeight = (maxW: number, maxH: number): number => {
+    if (maxW <= 0 || maxH <= 0) return 0;
+    return Math.min(desiredH, maxH, maxW / aspect);
+  };
+
+  let logoH = desiredH;
+  let logoW = desiredH * aspect;
 
   let x: number, y: number;
   if (corner === "bottomRight") {
-    x = canvasW - logoW - pad;
-    y = canvasH - logoH - pad;
+    const deviceRight = deviceX + deviceW;
+    const deviceBottom = deviceY + deviceH;
+
+    // Prefer the bottom strip under the device (still bottom-right aligned).
+    let h = fitHeight(canvasW - edgePad * 2, canvasH - (deviceBottom + deviceGap) - edgePad);
+    if (h >= minVisibleH) {
+      logoH = h;
+      logoW = h * aspect;
+      x = canvasW - edgePad - logoW;
+      y = canvasH - edgePad - logoH;
+    } else {
+      // Fallback to the right strip if bottom strip is too shallow.
+      h = fitHeight(canvasW - (deviceRight + deviceGap) - edgePad, canvasH - edgePad * 2);
+      if (h < minVisibleH) return; // No space outside device without overlap.
+      logoH = h;
+      logoW = h * aspect;
+      x = canvasW - edgePad - logoW;
+      y = canvasH - edgePad - logoH;
+    }
   } else if (corner === "bottomLeft") {
-    x = pad;
-    y = canvasH - logoH - pad;
+    x = legacyPad;
+    y = canvasH - logoH - legacyPad;
   } else if (corner === "topRight") {
-    x = canvasW - logoW - pad;
-    y = pad;
+    x = canvasW - logoW - legacyPad;
+    y = legacyPad;
   } else {
-    x = pad;
-    y = pad;
+    x = legacyPad;
+    y = legacyPad;
   }
 
   ctx.save();
+  const radius = Math.min(logoW, logoH) * 0.22;
+  const logoPath = roundedRectPath(x, y, logoW, logoH, radius);
+
+  // Soft drop shadow for logo card.
+  ctx.shadowColor = "rgba(0,0,0,0.28)";
+  ctx.shadowBlur = 10 * scale;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 4 * scale;
+  ctx.fillStyle = "rgba(0,0,0,0.22)";
+  ctx.fill(logoPath);
+
+  ctx.shadowColor = "rgba(0,0,0,0)";
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.clip(logoPath);
   ctx.globalAlpha = opacity;
   ctx.drawImage(logo, x, y, logoW, logoH);
   ctx.restore();
@@ -309,44 +360,81 @@ export function renderMockup(
   const screenW = sc.width * scaleF;
   const screenH = sc.height * scaleF;
   const screenR = sc.radius * scaleF;
+  const screenBleed = 2 * scaleF;
+  const body = frameConfig.body;
+  const deviceX = frameX + (body?.x ?? 0) * scaleF;
+  const deviceY = frameY + (body?.y ?? 0) * scaleF;
+  const deviceW = (body?.width ?? natW) * scaleF;
+  const deviceH = (body?.height ?? natH) * scaleF;
+  const deviceR = (body?.radius ?? sc.radius + 24) * scaleF;
 
   // ── Shadow around device ──
   const si = Math.max(0, Math.min(1, shadowIntensity));
   if (si > 0) {
-    ctx.save();
-
     // Strong, slider-driven drop shadow that clearly hugs the phone borders.
     const blur = (12 + 120 * si) * zoom * s;
     const offsetY = (4 + 24 * si) * zoom * s;
     const alpha = 0.15 + 0.7 * si;
-
-    ctx.shadowColor = `rgba(0,0,0,${alpha})`;
-    ctx.shadowBlur = blur;
-    ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = offsetY;
-
     const shadowPath = roundedRectPath(
-      frameX,
-      frameY,
-      frameW,
-      frameH,
-      screenR + 24 * scaleF
+      deviceX,
+      deviceY,
+      deviceW,
+      deviceH,
+      deviceR
     );
-    ctx.fillStyle = "rgba(0,0,0,0.01)";
-    ctx.fill(shadowPath);
-    ctx.restore();
+
+    // Render shadow on a temporary layer, then remove the source fill from that
+    // layer so anti-aliased frame pixels don't pick up a visible dark border.
+    const shadowCanvas = document.createElement("canvas");
+    shadowCanvas.width = canvasW;
+    shadowCanvas.height = canvasH;
+    const shadowCtx = shadowCanvas.getContext("2d");
+
+    if (shadowCtx) {
+      shadowCtx.save();
+      shadowCtx.shadowColor = `rgba(0,0,0,${alpha})`;
+      shadowCtx.shadowBlur = blur;
+      shadowCtx.shadowOffsetX = 0;
+      shadowCtx.shadowOffsetY = offsetY;
+      shadowCtx.fillStyle = "#000";
+      shadowCtx.fill(shadowPath);
+
+      shadowCtx.shadowColor = "rgba(0,0,0,0)";
+      shadowCtx.shadowBlur = 0;
+      shadowCtx.shadowOffsetX = 0;
+      shadowCtx.shadowOffsetY = 0;
+      shadowCtx.globalCompositeOperation = "destination-out";
+      shadowCtx.fill(shadowPath);
+      shadowCtx.restore();
+
+      ctx.drawImage(shadowCanvas, 0, 0);
+    }
   }
 
   // ── Screen content ──
   // Clip to screen rect so content stays inside. The frame PNG drawn on top
   // already has a transparent screen hole that perfectly masks the edges.
   ctx.save();
-  const screenPath = roundedRectPath(screenX, screenY, screenW, screenH, screenR);
+  const screenPath = roundedRectPath(
+    screenX - screenBleed,
+    screenY - screenBleed,
+    screenW + screenBleed * 2,
+    screenH + screenBleed * 2,
+    screenR + screenBleed
+  );
   ctx.clip(screenPath);
   ctx.fillStyle = image ? "#000" : "#111113";
   ctx.fill(screenPath);
   if (image) {
-    drawFittedImage(ctx, image, screenX, screenY, screenW, screenH, imageFit);
+    drawFittedImage(
+      ctx,
+      image,
+      screenX - screenBleed,
+      screenY - screenBleed,
+      screenW + screenBleed * 2,
+      screenH + screenBleed * 2,
+      imageFit
+    );
   } else {
     const pg = ctx.createLinearGradient(screenX, screenY, screenX, screenY + screenH);
     pg.addColorStop(0, "#1a1a2e");
@@ -389,7 +477,21 @@ export function renderMockup(
 
   // ── Logo / Watermark ──
   if (logoImage) {
-    drawLogo(ctx, logoImage, canvasW, canvasH, logoSize, logoCorner, logoOpacity, s, padding);
+    drawLogo(
+      ctx,
+      logoImage,
+      canvasW,
+      canvasH,
+      logoSize,
+      logoCorner,
+      logoOpacity,
+      s,
+      padding,
+      deviceX,
+      deviceY,
+      deviceW,
+      deviceH
+    );
   }
 }
 
@@ -416,7 +518,8 @@ export async function exportVideoMockup(
   options: RenderOptions,
   videoEl: HTMLVideoElement,
   exportScale: number = 2,
-  onProgress?: (progress: number) => void
+  onProgress?: (progress: number) => void,
+  format: VideoExportFormat = "webm"
 ): Promise<Blob> {
   return new Promise(async (resolve, reject) => {
     if (typeof window === "undefined") {
@@ -432,24 +535,90 @@ export async function exportVideoMockup(
       return;
     }
 
+    const sourceUrl = videoEl.currentSrc || videoEl.src;
+    if (!sourceUrl) {
+      reject(new Error("Video source is missing."));
+      return;
+    }
+
+    const exportVideo = document.createElement("video");
+    exportVideo.src = sourceUrl;
+    exportVideo.muted = true;
+    exportVideo.loop = false;
+    exportVideo.playsInline = true;
+    exportVideo.preload = "auto";
+    exportVideo.playbackRate = 1;
+    if (videoEl.crossOrigin) exportVideo.crossOrigin = videoEl.crossOrigin;
+
+    await new Promise<void>((res, rej) => {
+      const onLoaded = () => {
+        cleanup();
+        res();
+      };
+      const onError = () => {
+        cleanup();
+        rej(new Error("Failed to load video for export."));
+      };
+      const timeout = window.setTimeout(() => {
+        cleanup();
+        rej(new Error("Timed out while preparing video export."));
+      }, 5000);
+      const cleanup = () => {
+        clearTimeout(timeout);
+        exportVideo.removeEventListener("loadedmetadata", onLoaded);
+        exportVideo.removeEventListener("error", onError);
+      };
+      exportVideo.addEventListener("loadedmetadata", onLoaded, { once: true });
+      exportVideo.addEventListener("error", onError, { once: true });
+      exportVideo.load();
+    });
+
+    if (!isFinite(exportVideo.duration) || exportVideo.duration <= 0) {
+      reject(new Error("Cannot export this video because duration is unavailable."));
+      return;
+    }
+
+    exportVideo.currentTime = 0;
+    await new Promise<void>((res) => {
+      const onSeeked = () => {
+        exportVideo.removeEventListener("seeked", onSeeked);
+        res();
+      };
+      exportVideo.addEventListener("seeked", onSeeked);
+      setTimeout(() => {
+        exportVideo.removeEventListener("seeked", onSeeked);
+        res();
+      }, 1500);
+    });
+
     const canvas = document.createElement("canvas");
-    const renderOpts: RenderOptions = { ...options, image: videoEl };
+    const renderOpts: RenderOptions = { ...options, image: exportVideo };
     renderMockup(canvas, renderOpts, exportScale);
 
     let mimeType = "video/webm";
     try {
-      const candidates = [
-        "video/webm;codecs=vp9",
-        "video/webm;codecs=vp8",
-        "video/webm",
-      ];
+      const candidates =
+        format === "mp4"
+          ? ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4"]
+          : ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
       const MR: typeof MediaRecorder = (window as any).MediaRecorder;
       mimeType =
         candidates.find((t) => typeof MR.isTypeSupported === "function" && MR.isTypeSupported(t)) ??
-        "video/webm";
+        "";
+
+      if (!mimeType) {
+        reject(
+          new Error(
+            format === "mp4"
+              ? "MP4 export is not supported by this browser. Try WebM, or use Safari for better MP4 support."
+              : "WebM export is not supported by this browser."
+          )
+        );
+        return;
+      }
     } catch {
       // Fallback to default mime type; recorder will throw if unsupported.
-      mimeType = "video/webm";
+      mimeType = format === "mp4" ? "video/mp4" : "video/webm";
     }
 
     let stream: MediaStream;
@@ -470,44 +639,70 @@ export async function exportVideoMockup(
 
     const recorder = new (window as any).MediaRecorder(stream, {
       mimeType,
-      videoBitsPerSecond: 8_000_000,
+      videoBitsPerSecond: Math.max(
+        8_000_000,
+        Math.min(32_000_000, Math.round(10_000_000 * ((canvas.width * canvas.height) / (1920 * 1080))))
+      ),
     });
 
     const chunks: Blob[] = [];
+    let animId = 0;
+    let settled = false;
+    const cleanup = () => {
+      cancelAnimationFrame(animId);
+      exportVideo.pause();
+      stream.getTracks().forEach((t) => t.stop());
+    };
+    const settleResolve = (blob: Blob) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(blob);
+    };
+    const settleReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
     recorder.ondataavailable = (e: BlobEvent) => {
       if (e.data.size > 0) chunks.push(e.data);
     };
-    recorder.onstop = () =>
-      resolve(new Blob(chunks, { type: mimeType.split(";")[0] }));
-    recorder.onerror = (e: MediaRecorderErrorEvent) =>
-      reject(e.error ?? new Error("Unknown MediaRecorder error"));
+    recorder.onstop = () => {
+      settleResolve(new Blob(chunks, { type: mimeType.split(";")[0] }));
+    };
+    recorder.onerror = (e: Event) => {
+      const err = (e as unknown as { error?: Error }).error;
+      settleReject(err ?? new Error("Unknown MediaRecorder error"));
+    };
 
-    videoEl.muted = true;
-    videoEl.currentTime = 0;
-    await new Promise<void>((res) => {
-      const fn = () => { videoEl.removeEventListener("seeked", fn); res(); };
-      videoEl.addEventListener("seeked", fn);
-      setTimeout(res, 1500);
-    });
-
-    const duration = videoEl.duration;
+    const duration = exportVideo.duration;
+    if (onProgress) onProgress(0);
     recorder.start(100);
-    videoEl.play().catch(() => {});
+    try {
+      await exportVideo.play();
+    } catch {
+      if (recorder.state !== "inactive") recorder.stop();
+      settleReject(new Error("Could not start export playback. Try pressing play once, then export again."));
+      return;
+    }
 
-    let animId: number;
     const loop = () => {
       renderMockup(canvas, renderOpts, exportScale);
-      if (onProgress && duration > 0) onProgress(videoEl.currentTime / duration);
-      if (!videoEl.ended && !videoEl.paused) {
+      if (onProgress && duration > 0) onProgress(Math.min(1, exportVideo.currentTime / duration));
+      if (!exportVideo.ended) {
         animId = requestAnimationFrame(loop);
       } else {
+        if (onProgress) onProgress(1);
         if (recorder.state !== "inactive") recorder.stop();
       }
     };
     animId = requestAnimationFrame(loop);
 
-    videoEl.addEventListener("ended", () => {
+    exportVideo.addEventListener("ended", () => {
       cancelAnimationFrame(animId);
+      if (onProgress) onProgress(1);
       if (recorder.state !== "inactive") recorder.stop();
     }, { once: true });
   });

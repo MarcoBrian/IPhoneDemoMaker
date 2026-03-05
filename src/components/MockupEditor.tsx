@@ -8,6 +8,7 @@ import {
   ImageFit,
   LogoCorner,
   RenderOptions,
+  VideoExportFormat,
   exportMockup,
   exportVideoMockup,
   preprocessFrame,
@@ -333,14 +334,20 @@ export default function MockupEditor() {
   const [uploadedImage, setUploadedImage] = useState<HTMLImageElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoStats, setVideoStats] = useState<VideoStats>({ isPlaying: false, currentTime: 0, duration: 0 });
+  const [logoImage, setLogoImage] = useState<HTMLImageElement | null>(null);
+  const [logoFileName, setLogoFileName] = useState<string | null>(null);
+  const logoUploadInputRef = useRef<HTMLInputElement>(null);
+  const logoObjectUrlRef = useRef<string | null>(null);
 
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [videoExportFormat, setVideoExportFormat] = useState<VideoExportFormat>("webm");
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
   const renderOptsRef = useRef<RenderOptions | null>(null);
+  const previewRenderScaleRef = useRef(1);
 
   // ── Load frame PNG on mount ──
   useEffect(() => {
@@ -355,6 +362,23 @@ export default function MockupEditor() {
     if (!frameImage) return;
     processedFrameRef.current = preprocessFrame(frameImage, IPHONE_17_CONFIG);
   }, [frameImage]);
+
+  useEffect(() => {
+    return () => {
+      if (logoObjectUrlRef.current) {
+        URL.revokeObjectURL(logoObjectUrlRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const updatePreviewRenderScale = () => {
+      previewRenderScaleRef.current = Math.min(window.devicePixelRatio || 1, 3);
+    };
+    updatePreviewRenderScale();
+    window.addEventListener("resize", updatePreviewRenderScale);
+    return () => window.removeEventListener("resize", updatePreviewRenderScale);
+  }, []);
 
   // Canvas logical dimensions
   const natW = frameImage?.naturalWidth ?? 450;
@@ -378,6 +402,10 @@ export default function MockupEditor() {
     showStatusBar: state.showStatusBar,
     statusBarTheme: state.statusBarTheme,
     shadowIntensity: state.shadowIntensity,
+    logoImage,
+    logoSize: state.logoSize,
+    logoCorner: "bottomRight",
+    logoOpacity: state.logoOpacity,
   };
   renderOptsRef.current = renderOptions;
 
@@ -386,7 +414,7 @@ export default function MockupEditor() {
     let rafId: number;
     const loop = () => {
       if (canvasRef.current && renderOptsRef.current) {
-        renderMockup(canvasRef.current, renderOptsRef.current, 1);
+        renderMockup(canvasRef.current, renderOptsRef.current, previewRenderScaleRef.current);
       }
       rafId = requestAnimationFrame(loop);
     };
@@ -450,6 +478,32 @@ export default function MockupEditor() {
     setVideoStats((s) => ({ ...s, currentTime: t }));
   };
 
+  const handleLogoUpload = useCallback((file: File) => {
+    if (!file.type.startsWith("image/")) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      if (logoObjectUrlRef.current) {
+        URL.revokeObjectURL(logoObjectUrlRef.current);
+      }
+      logoObjectUrlRef.current = url;
+      setLogoImage(img);
+      setLogoFileName(file.name);
+    };
+    img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  }, []);
+
+  const removeLogo = useCallback(() => {
+    if (logoObjectUrlRef.current) {
+      URL.revokeObjectURL(logoObjectUrlRef.current);
+      logoObjectUrlRef.current = null;
+    }
+    setLogoImage(null);
+    setLogoFileName(null);
+    if (logoUploadInputRef.current) logoUploadInputRef.current.value = "";
+  }, []);
+
   // ── Exports ──
   const handleExportPng = async () => {
     setExportError(null);
@@ -469,9 +523,16 @@ export default function MockupEditor() {
     setIsExporting(true);
     setExportProgress(0);
     try {
-      const blob = await exportVideoMockup(renderOptions, video, state.exportScale, (p) => setExportProgress(Math.round(p * 100)));
+      const blob = await exportVideoMockup(
+        renderOptions,
+        video,
+        state.exportScale,
+        (p) => setExportProgress(Math.round(p * 100)),
+        videoExportFormat
+      );
       const url = URL.createObjectURL(blob);
-      const a = document.createElement("a"); a.href = url; a.download = "iphone-17-mockup.webm"; a.click();
+      const ext = videoExportFormat === "mp4" ? "mp4" : "webm";
+      const a = document.createElement("a"); a.href = url; a.download = `iphone-17-mockup.${ext}`; a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error(err);
@@ -508,16 +569,27 @@ export default function MockupEditor() {
         <div className="flex flex-col items-end gap-1">
           <div className="flex items-center gap-2">
             {mediaType === "video" && (
-              <button
-                onClick={handleExportVideo}
-                disabled={isExporting}
-                className="flex items-center gap-2 bg-blue-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-blue-500 transition-colors disabled:opacity-60"
-              >
+              <>
+                <select
+                  value={videoExportFormat}
+                  onChange={(e) => setVideoExportFormat(e.target.value as VideoExportFormat)}
+                  disabled={isExporting}
+                  className="bg-white/10 text-white text-sm px-2 py-2 rounded-lg border border-white/20 disabled:opacity-60"
+                >
+                  <option value="webm">WebM</option>
+                  <option value="mp4">MP4 (browser support varies)</option>
+                </select>
+                <button
+                  onClick={handleExportVideo}
+                  disabled={isExporting}
+                  className="flex items-center gap-2 bg-blue-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-blue-500 transition-colors disabled:opacity-60"
+                >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.277A1 1 0 0121 8.5v7a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
                 </svg>
-                {isExporting && exportProgress > 0 ? `${exportProgress}%` : "Export WebM"}
-              </button>
+                {isExporting && exportProgress > 0 ? `${exportProgress}%` : `Export ${videoExportFormat.toUpperCase()}`}
+                </button>
+              </>
             )}
             <button
               onClick={handleExportPng}
@@ -579,6 +651,41 @@ export default function MockupEditor() {
                 </div>
               </div>
             )}
+          </section>
+
+          {/* Logo */}
+          <section>
+            <SectionLabel>Logo</SectionLabel>
+            <input
+              ref={logoUploadInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleLogoUpload(f);
+                e.target.value = "";
+              }}
+            />
+            <div className="flex gap-2">
+              <button
+                onClick={() => logoUploadInputRef.current?.click()}
+                className="flex-1 text-xs py-2 rounded-lg font-medium transition-colors bg-white/15 text-white hover:bg-white/20"
+              >
+                {logoImage ? "Replace Logo" : "Upload Logo"}
+              </button>
+              {logoImage && (
+                <button
+                  onClick={removeLogo}
+                  className="text-xs px-3 py-2 rounded-lg bg-white/5 text-white/70 hover:bg-white/10 hover:text-white transition-colors"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-white/40 mt-2">
+              {logoFileName ? `${logoFileName} · bottom-right` : "PNG, JPG, SVG. Logo is placed at bottom-right."}
+            </p>
           </section>
 
           {/* Background */}

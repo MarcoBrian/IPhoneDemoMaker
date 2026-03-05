@@ -9,6 +9,14 @@ export interface FrameConfig {
   imagePath: string;
   /** Display name */
   name: string;
+  /** Device body silhouette (used for drop shadow), in natural PNG pixels. */
+  body?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    radius: number;
+  };
   /** Screen rect within the PNG at natural 1× size */
   screen: {
     x: number;
@@ -31,27 +39,26 @@ export interface FrameConfig {
  * iPhone 17 — 450 × 920 PNG
  *
  * Pixel-accurate values measured from the PNG transparency data:
- *   - Screen transparent area: x=24→425, y=23→911
+ *   - Screen transparent area core: x=25→424, y=24→895
  *   - Corner radius: ~65px (fitted from corner pixel profile)
- *   - Dynamic Island pill: centered at x=225, top at y=37, 127×36 px
  *
- * NOTE: The PNG already has a transparent screen area — no punch needed.
+ * NOTE: This frame includes the notch/camera details already.
  */
 export const IPHONE_17_CONFIG: FrameConfig = {
   imagePath: "/devices/iphone-17.png",
   name: "iPhone 17",
-  screen: {
-    x: 24,
-    y: 23,
-    width: 401,   // 425 - 24
-    height: 888,  // 911 - 23
-    radius: 65,   // fitted from corner pixel profile
+  body: {
+    x: 9,
+    y: 8,
+    width: 432,
+    height: 904,
+    radius: 81,
   },
-  dynamicIsland: {
-    x: 162,  // (225 - 127/2) = 161.5 ≈ 162
-    y: 37,
-    width: 127,
-    height: 36,
-    radius: 18,
+  screen: {
+    x: 25,
+    y: 24,
+    width: 400,   // 424 - 25 + 1
+    height: 872,  // 895 - 24 + 1
+    radius: 65,   // fitted from corner pixel profile
   },
 };
