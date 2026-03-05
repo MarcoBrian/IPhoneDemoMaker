@@ -334,6 +334,10 @@ export default function MockupEditor() {
   const [uploadedImage, setUploadedImage] = useState<HTMLImageElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoStats, setVideoStats] = useState<VideoStats>({ isPlaying: false, currentTime: 0, duration: 0 });
+  const [logoImage, setLogoImage] = useState<HTMLImageElement | null>(null);
+  const [logoFileName, setLogoFileName] = useState<string | null>(null);
+  const logoUploadInputRef = useRef<HTMLInputElement>(null);
+  const logoObjectUrlRef = useRef<string | null>(null);
 
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
@@ -343,6 +347,7 @@ export default function MockupEditor() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
   const renderOptsRef = useRef<RenderOptions | null>(null);
+  const previewRenderScaleRef = useRef(1);
 
   // ── Load frame PNG on mount ──
   useEffect(() => {
@@ -357,6 +362,23 @@ export default function MockupEditor() {
     if (!frameImage) return;
     processedFrameRef.current = preprocessFrame(frameImage, IPHONE_17_CONFIG);
   }, [frameImage]);
+
+  useEffect(() => {
+    return () => {
+      if (logoObjectUrlRef.current) {
+        URL.revokeObjectURL(logoObjectUrlRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const updatePreviewRenderScale = () => {
+      previewRenderScaleRef.current = Math.min(window.devicePixelRatio || 1, 3);
+    };
+    updatePreviewRenderScale();
+    window.addEventListener("resize", updatePreviewRenderScale);
+    return () => window.removeEventListener("resize", updatePreviewRenderScale);
+  }, []);
 
   // Canvas logical dimensions
   const natW = frameImage?.naturalWidth ?? 450;
@@ -380,6 +402,10 @@ export default function MockupEditor() {
     showStatusBar: state.showStatusBar,
     statusBarTheme: state.statusBarTheme,
     shadowIntensity: state.shadowIntensity,
+    logoImage,
+    logoSize: state.logoSize,
+    logoCorner: "bottomRight",
+    logoOpacity: state.logoOpacity,
   };
   renderOptsRef.current = renderOptions;
 
@@ -388,7 +414,7 @@ export default function MockupEditor() {
     let rafId: number;
     const loop = () => {
       if (canvasRef.current && renderOptsRef.current) {
-        renderMockup(canvasRef.current, renderOptsRef.current, 1);
+        renderMockup(canvasRef.current, renderOptsRef.current, previewRenderScaleRef.current);
       }
       rafId = requestAnimationFrame(loop);
     };
@@ -451,6 +477,32 @@ export default function MockupEditor() {
     v.currentTime = t;
     setVideoStats((s) => ({ ...s, currentTime: t }));
   };
+
+  const handleLogoUpload = useCallback((file: File) => {
+    if (!file.type.startsWith("image/")) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      if (logoObjectUrlRef.current) {
+        URL.revokeObjectURL(logoObjectUrlRef.current);
+      }
+      logoObjectUrlRef.current = url;
+      setLogoImage(img);
+      setLogoFileName(file.name);
+    };
+    img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  }, []);
+
+  const removeLogo = useCallback(() => {
+    if (logoObjectUrlRef.current) {
+      URL.revokeObjectURL(logoObjectUrlRef.current);
+      logoObjectUrlRef.current = null;
+    }
+    setLogoImage(null);
+    setLogoFileName(null);
+    if (logoUploadInputRef.current) logoUploadInputRef.current.value = "";
+  }, []);
 
   // ── Exports ──
   const handleExportPng = async () => {
@@ -599,6 +651,41 @@ export default function MockupEditor() {
                 </div>
               </div>
             )}
+          </section>
+
+          {/* Logo */}
+          <section>
+            <SectionLabel>Logo</SectionLabel>
+            <input
+              ref={logoUploadInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleLogoUpload(f);
+                e.target.value = "";
+              }}
+            />
+            <div className="flex gap-2">
+              <button
+                onClick={() => logoUploadInputRef.current?.click()}
+                className="flex-1 text-xs py-2 rounded-lg font-medium transition-colors bg-white/15 text-white hover:bg-white/20"
+              >
+                {logoImage ? "Replace Logo" : "Upload Logo"}
+              </button>
+              {logoImage && (
+                <button
+                  onClick={removeLogo}
+                  className="text-xs px-3 py-2 rounded-lg bg-white/5 text-white/70 hover:bg-white/10 hover:text-white transition-colors"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-white/40 mt-2">
+              {logoFileName ? `${logoFileName} · bottom-right` : "PNG, JPG, SVG. Logo is placed at bottom-right."}
+            </p>
           </section>
 
           {/* Background */}
