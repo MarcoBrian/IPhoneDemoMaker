@@ -310,15 +310,29 @@ export function renderMockup(
   const screenH = sc.height * scaleF;
   const screenR = sc.radius * scaleF;
 
-  // ── Shadow ──
+  // ── Shadow around device ──
   const si = Math.max(0, Math.min(1, shadowIntensity));
   if (si > 0) {
     ctx.save();
-    ctx.shadowColor = `rgba(0,0,0,${0.5 * si})`;
-    ctx.shadowBlur = 60 * zoom * s * si;
-    ctx.shadowOffsetY = 22 * zoom * s * si;
+
+    // Strong, slider-driven drop shadow that clearly hugs the phone borders.
+    const blur = (12 + 120 * si) * zoom * s;
+    const offsetY = (4 + 24 * si) * zoom * s;
+    const alpha = 0.15 + 0.7 * si;
+
+    ctx.shadowColor = `rgba(0,0,0,${alpha})`;
+    ctx.shadowBlur = blur;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = offsetY;
+
+    const shadowPath = roundedRectPath(
+      frameX,
+      frameY,
+      frameW,
+      frameH,
+      screenR + 24 * scaleF
+    );
     ctx.fillStyle = "rgba(0,0,0,0.01)";
-    const shadowPath = roundedRectPath(frameX, frameY, frameW, frameH, screenR + sc.x * scaleF);
     ctx.fill(shadowPath);
     ctx.restore();
   }
@@ -405,32 +419,68 @@ export async function exportVideoMockup(
   onProgress?: (progress: number) => void
 ): Promise<Blob> {
   return new Promise(async (resolve, reject) => {
+    if (typeof window === "undefined") {
+      reject(new Error("Video export is only available in the browser."));
+      return;
+    }
+    if (typeof (window as any).MediaRecorder === "undefined") {
+      reject(
+        new Error(
+          "This browser does not support MediaRecorder. Try Chrome or Edge for video export."
+        )
+      );
+      return;
+    }
+
     const canvas = document.createElement("canvas");
     const renderOpts: RenderOptions = { ...options, image: videoEl };
     renderMockup(canvas, renderOpts, exportScale);
 
-    const mimeType =
-      ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find(
-        (t) => MediaRecorder.isTypeSupported(t)
-      ) ?? "video/webm";
+    let mimeType = "video/webm";
+    try {
+      const candidates = [
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8",
+        "video/webm",
+      ];
+      const MR: typeof MediaRecorder = (window as any).MediaRecorder;
+      mimeType =
+        candidates.find((t) => typeof MR.isTypeSupported === "function" && MR.isTypeSupported(t)) ??
+        "video/webm";
+    } catch {
+      // Fallback to default mime type; recorder will throw if unsupported.
+      mimeType = "video/webm";
+    }
 
     let stream: MediaStream;
     try {
-      stream = canvas.captureStream(60);
-    } catch {
-      reject(new Error("captureStream not supported in this browser"));
+      const cs = (canvas as any).captureStream;
+      if (typeof cs !== "function") {
+        throw new Error("captureStream not supported in this browser");
+      }
+      stream = cs.call(canvas, 60);
+    } catch (err) {
+      reject(
+        err instanceof Error
+          ? err
+          : new Error("captureStream not supported in this browser")
+      );
       return;
     }
 
-    const recorder = new MediaRecorder(stream, {
+    const recorder = new (window as any).MediaRecorder(stream, {
       mimeType,
       videoBitsPerSecond: 8_000_000,
     });
 
     const chunks: Blob[] = [];
-    recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
-    recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType.split(";")[0] }));
-    recorder.onerror = (e) => reject(e);
+    recorder.ondataavailable = (e: BlobEvent) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+    recorder.onstop = () =>
+      resolve(new Blob(chunks, { type: mimeType.split(";")[0] }));
+    recorder.onerror = (e: MediaRecorderErrorEvent) =>
+      reject(e.error ?? new Error("Unknown MediaRecorder error"));
 
     videoEl.muted = true;
     videoEl.currentTime = 0;

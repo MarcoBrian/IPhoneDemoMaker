@@ -304,18 +304,21 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 
 export default function MockupEditor() {
   const [state, setState] = useState<EditorState>({
-    backgroundPresetId: "midnight",
-    background: BACKGROUND_PRESETS[0].config,
-    customBgMode: "gradient",
-    customBgSolidColor: "#7C3AED",
-    customBgFromColor: "#7C3AED",
-    customBgToColor: "#2563EB",
-    customBgAngle: 135,
+    backgroundPresetId: "pure-white",
+    background: BACKGROUND_PRESETS.find((p) => p.id === "pure-white")?.config ?? {
+      type: "solid",
+      solidColor: "#ffffff",
+    },
+    customBgMode: "solid",
+    customBgSolidColor: "#ffffff",
+    customBgFromColor: "#ffffff",
+    customBgToColor: "#ffffff",
+    customBgAngle: 0,
     imageFit: "cover",
     padding: 80,
-    zoom: 1,
+    zoom: 0.5,
     shadowIntensity: 0.8,
-    showStatusBar: true,
+    showStatusBar: false,
     statusBarTheme: "light",
     exportScale: 3,
     logoSize: 80,
@@ -333,6 +336,7 @@ export default function MockupEditor() {
 
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
@@ -448,6 +452,7 @@ export default function MockupEditor() {
 
   // ── Exports ──
   const handleExportPng = async () => {
+    setExportError(null);
     setIsExporting(true);
     try {
       const blob = await exportMockup({ ...renderOptions, image: currentMedia }, state.exportScale);
@@ -460,13 +465,25 @@ export default function MockupEditor() {
   const handleExportVideo = async () => {
     const video = videoRef.current;
     if (!video) return;
-    setIsExporting(true); setExportProgress(0);
+    setExportError(null);
+    setIsExporting(true);
+    setExportProgress(0);
     try {
       const blob = await exportVideoMockup(renderOptions, video, state.exportScale, (p) => setExportProgress(Math.round(p * 100)));
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a"); a.href = url; a.download = "iphone-17-mockup.webm"; a.click();
       URL.revokeObjectURL(url);
-    } finally { setIsExporting(false); setExportProgress(0); }
+    } catch (err) {
+      console.error(err);
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Video export failed. Try a different browser (Chrome or Edge) and ensure it supports WebM recording.";
+      setExportError(message);
+    } finally {
+      setIsExporting(false);
+      setExportProgress(0);
+    }
   };
 
   const isCustomBg = state.backgroundPresetId === "custom";
@@ -488,41 +505,48 @@ export default function MockupEditor() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          {mediaType === "video" && (
-            <button
-              onClick={handleExportVideo}
-              disabled={isExporting}
-              className="flex items-center gap-2 bg-blue-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-blue-500 transition-colors disabled:opacity-60"
-            >
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.277A1 1 0 0121 8.5v7a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-              </svg>
-              {isExporting && exportProgress > 0 ? `${exportProgress}%` : "Export WebM"}
-            </button>
-          )}
-          <button
-            onClick={handleExportPng}
-            disabled={isExporting}
-            className="flex items-center gap-2 bg-white text-black text-sm font-semibold px-4 py-2 rounded-lg hover:bg-white/90 transition-colors disabled:opacity-60"
-          >
-            {isExporting && exportProgress === 0 ? (
-              <>
-                <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                </svg>
-                Exporting…
-              </>
-            ) : (
-              <>
+        <div className="flex flex-col items-end gap-1">
+          <div className="flex items-center gap-2">
+            {mediaType === "video" && (
+              <button
+                onClick={handleExportVideo}
+                disabled={isExporting}
+                className="flex items-center gap-2 bg-blue-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-blue-500 transition-colors disabled:opacity-60"
+              >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.277A1 1 0 0121 8.5v7a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
                 </svg>
-                {mediaType === "video" ? "Export Frame" : "Export PNG"}
-              </>
+                {isExporting && exportProgress > 0 ? `${exportProgress}%` : "Export WebM"}
+              </button>
             )}
-          </button>
+            <button
+              onClick={handleExportPng}
+              disabled={isExporting}
+              className="flex items-center gap-2 bg-white text-black text-sm font-semibold px-4 py-2 rounded-lg hover:bg-white/90 transition-colors disabled:opacity-60"
+            >
+              {isExporting && exportProgress === 0 ? (
+                <>
+                  <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                  </svg>
+                  Exporting…
+                </>
+              ) : (
+                <>
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                  </svg>
+                  {mediaType === "video" ? "Export Frame" : "Export PNG"}
+                </>
+              )}
+            </button>
+          </div>
+          {exportError && (
+            <p className="text-xs text-red-400 text-right max-w-xs">
+              {exportError}
+            </p>
+          )}
         </div>
       </header>
 
